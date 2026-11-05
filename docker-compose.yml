@@ -1,0 +1,18 @@
+services:
+  academy:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      # Обязательно смените пароль! Он применяется только при первом запуске (пока в базе нет администратора).
+      ADMIN_LOGIN: admin
+      ADMIN_PASSWORD: "change-me-please"
+      # За HTTPS-прокси (nginx, Caddy) включите оба параметра:
+      # COOKIE_SECURE: "true"
+      # TRUST_PROXY: "true"
+    volumes:
+      - academy-data:/app/data
+
+volumes:
+  academy-data:
