@@ -7,7 +7,8 @@ const cookieParser = require('cookie-parser');
 const rateLimit = require('express-rate-limit');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
-const { HttpError, bad, v, today, digits, STUDENT_STATUS, GROUP_STATUS, ATT_STATUS, REASONS, METHODS } = require('./validate');
+const { mountLms, adminData } = require('./lms');
+const { HttpError, bad, v, today, digits, STUDENT_STATUS, GROUP_STATUS, ATT_STATUS, REASONS, METHODS, APP_STATUS } = require('./validate');
 
 const COOKIE = 'edupanel_token';
 const uid = () => crypto.randomUUID();
@@ -15,7 +16,7 @@ const VERSION = require('../package.json').version;
 
 /**
  * @param {import('./db').Db} db  асинхронная обёртка над libSQL (см. server/db.js)
- * @param {{jwtSecret:string, cookieSecure?:boolean, trustProxy?:boolean, loginLimit?:number}} cfg
+ * @param {{jwtSecret:string, cookieSecure?:boolean, trustProxy?:boolean, loginLimit?:number, academyName?:string, applyLimit?:number, applyHourlyCap?:number}} cfg
  */
 function createApp(db, cfg) {
   const app = express();
@@ -32,6 +33,7 @@ function createApp(db, cfg) {
         'font-src': ["'self'", 'https://fonts.gstatic.com'],
         'img-src': ["'self'", 'data:'],
         'connect-src': ["'self'"],
+        'frame-src': ["'self'", 'https://www.youtube-nocookie.com'],
         'object-src': ["'none'"],
         'base-uri': ["'self'"],
         'form-action': ["'self'"],
@@ -119,14 +121,15 @@ function createApp(db, cfg) {
 
   /* ---------------- bootstrap ---------------- */
   app.get('/api/bootstrap', auth, async (req, res) => {
-    const [students, groups, enrollments, attendance, payments] = await Promise.all([
+    const [students, groups, enrollments, attendance, payments, applications] = await Promise.all([
       db.all('SELECT * FROM students ORDER BY full_name'),
       db.all('SELECT * FROM study_groups ORDER BY name'),
       db.all('SELECT * FROM enrollments'),
       db.all('SELECT * FROM attendance'),
       db.all('SELECT * FROM payments'),
+      db.all('SELECT * FROM applications ORDER BY created_at DESC'),
     ]);
-    res.json({ students, groups: groups.map(groupRow), enrollments, attendance, payments, admin: { login: req.admin.login } });
+    res.json({ students, groups: groups.map(groupRow), enrollments, attendance, payments, applications, ...(await adminData(db)), admin: { login: req.admin.login } });
   });
 
   /* ---------------- ученики ---------------- */
@@ -189,6 +192,8 @@ function createApp(db, cfg) {
       name: v.text(b.name, 'Название', { min: 2, max: 80, required: true }),
       course: v.text(b.course, 'Курс', { max: 120 }),
       teacher: v.text(b.teacher, 'Преподаватель', { max: 120 }),
+      branch: v.text(b.branch, 'Филиал', { max: 60 }),
+      strict_deadline: b.strict_deadline === true || b.strict_deadline === 1 || b.strict_deadline === '1' ? 1 : 0,
       days,
       time_start: v.time(b.time_start, 'Начало'),
       time_end: v.time(b.time_end, 'Конец'),
@@ -205,8 +210,8 @@ function createApp(db, cfg) {
     const g = groupBody(req.body || {}, { allowStatus: false });
     if (await isDuplicateGroup(g.name)) bad('Группа с таким названием уже есть', 409);
     const id = uid();
-    await db.run('INSERT INTO study_groups (id, name, course, teacher, days, time_start, time_end, price, start_date, status) VALUES (?,?,?,?,?,?,?,?,?,?)',
-      id, g.name, g.course, g.teacher, JSON.stringify(g.days), g.time_start, g.time_end, g.price, g.start_date, 'active');
+    await db.run('INSERT INTO study_groups (id, name, course, teacher, branch, strict_deadline, days, time_start, time_end, price, start_date, status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+      id, g.name, g.course, g.teacher, g.branch, g.strict_deadline, JSON.stringify(g.days), g.time_start, g.time_end, g.price, g.start_date, 'active');
     res.status(201).json({ id });
   });
 
@@ -215,8 +220,8 @@ function createApp(db, cfg) {
     const g = groupBody(req.body || {}, { allowStatus: true });
     if (await isDuplicateGroup(g.name, cur.id)) bad('Группа с таким названием уже есть', 409);
     const status = g.status || cur.status;
-    const stmts = [['UPDATE study_groups SET name=?, course=?, teacher=?, days=?, time_start=?, time_end=?, price=?, start_date=?, status=? WHERE id=?',
-      g.name, g.course, g.teacher, JSON.stringify(g.days), g.time_start, g.time_end, g.price, g.start_date, status, cur.id]];
+    const stmts = [['UPDATE study_groups SET name=?, course=?, teacher=?, branch=?, strict_deadline=?, days=?, time_start=?, time_end=?, price=?, start_date=?, status=? WHERE id=?',
+      g.name, g.course, g.teacher, g.branch, g.strict_deadline, JSON.stringify(g.days), g.time_start, g.time_end, g.price, g.start_date, status, cur.id]];
     if (status === 'closed' && cur.status !== 'closed') stmts.push(endGroupEnrollments(cur.id));
     await db.batch(stmts);
     res.json({ ok: true });
@@ -322,8 +327,112 @@ function createApp(db, cfg) {
     res.json({ ok: true });
   });
 
+  /* ---------------- заявки на обучение ---------------- */
+  // Публичная часть (без входа): список открытых курсов для формы и приём заявки.
+  // Наружу отдаётся только то, что и так написано на витрине: название, расписание, цена. Учеников и оплат здесь нет.
+  const applyLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000, limit: cfg.applyLimit || 6, standardHeaders: true, legacyHeaders: false,
+    message: { error: 'Слишком много заявок с вашего адреса. Попробуйте позже' },
+  });
+
+  app.get('/api/public/courses', async (req, res) => {
+    const gs = await db.all("SELECT id, name, course, teacher, days, time_start, time_end, price, start_date FROM study_groups WHERE status = 'active' ORDER BY name");
+    res.set('Cache-Control', 'no-store');
+    res.json({ academy: cfg.academyName || 'Академия', courses: gs.map(groupRow) });
+  });
+
+  app.post('/api/public/applications', applyLimiter, async (req, res) => {
+    const b = req.body || {};
+    // Ловушка для ботов: скрытое поле «website». Человек его не видит и не заполняет; бот получает «успех», но ничего не сохраняется.
+    if (typeof b.website === 'string' && b.website.trim()) return res.status(201).json({ ok: true });
+    const full_name = v.name(b.full_name, 'Имя', { min: 3 });
+    const phone = v.phone(b.phone, 'Телефон', true);
+    const message = v.text(b.message, 'Сообщение', { max: 500 });
+    let group = null;
+    if (b.group_id) group = (await db.one("SELECT * FROM study_groups WHERE id = ? AND status = 'active'", v.id(b.group_id, 'Курс'))) || bad('Этот курс сейчас недоступен. Выберите другой');
+    // Предохранитель от наплыва. Лимит по адресу хранится в памяти каждого экземпляра сервера (на Vercel их несколько), поэтому считаем ещё и по базе.
+    const recent = await db.one('SELECT COUNT(*) AS n FROM applications WHERE created_at > ?', Date.now() - 3600 * 1000);
+    if (recent.n >= (cfg.applyHourlyCap || 100)) bad('Сейчас приём заявок перегружен. Попробуйте через час', 429);
+    // Тот же человек на тот же курс уже оставил необработанную заявку: дубль не создаём, но отвечаем «принято».
+    const open = await db.all("SELECT phone, group_id FROM applications WHERE status IN ('new','contacted')");
+    const dup = open.some(a => digits(a.phone) === digits(phone) && (a.group_id || '') === (group ? group.id : ''));
+    if (!dup) {
+      const now = Date.now();
+      await db.run('INSERT INTO applications (id, full_name, phone, group_id, course_title, message, status, note, student_id, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,NULL,?,?)',
+        uid(), full_name, phone, group ? group.id : null, group ? (group.course || group.name) : '', message, 'new', '', now, now);
+    }
+    res.status(201).json({ ok: true });
+  });
+
+  // Для администратора. Список заявок приходит вместе с остальными данными в /api/bootstrap.
+  const getApplication = async id => (await db.one('SELECT * FROM applications WHERE id = ?', v.id(id, 'Заявка'))) || bad('Заявка не найдена', 404);
+
+  app.get('/api/applications', auth, async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json({ applications: await db.all('SELECT * FROM applications ORDER BY created_at DESC') });
+  });
+
+  app.patch('/api/applications/:id', auth, async (req, res) => {
+    const cur = await getApplication(req.params.id);
+    const b = req.body || {};
+    const status = b.status === undefined ? cur.status : v.oneOf(b.status, APP_STATUS, 'Статус');
+    if (status === 'enrolled' && cur.status !== 'enrolled') bad('Чтобы записать на курс, нажмите «Записать»: ученик создастся автоматически');
+    if (cur.status === 'enrolled' && status !== 'enrolled') bad('Заявка уже оформлена: ученик создан, статус менять нельзя');
+    const note = b.note === undefined ? cur.note : v.text(b.note, 'Заметка', { max: 500 });
+    await db.run('UPDATE applications SET status = ?, note = ?, updated_at = ? WHERE id = ?', status, note, Date.now(), cur.id);
+    res.json({ ok: true });
+  });
+
+  // «Записать»: из заявки создаётся ученик (или берётся уже существующий с тем же именем и телефоном) и зачисляется в группу. Всё одной транзакцией.
+  app.post('/api/applications/:id/enroll', auth, async (req, res) => {
+    const a = await getApplication(req.params.id);
+    if (a.status === 'enrolled') bad('Заявка уже оформлена', 409);
+    const g = await getGroup((req.body || {}).group_id);
+    if (g.status !== 'active') bad('Группа закрыта');
+    const found = (await db.all('SELECT * FROM students')).find(s => digits(s.phone) === digits(a.phone) && s.full_name.toLowerCase() === a.full_name.toLowerCase());
+    const stmts = [];
+    let sid;
+    if (found) {
+      if (found.status !== 'active') bad('Такой ученик уже есть, но он не активен. Верните его в активные на странице «Ученики», затем повторите', 409);
+      if (await activeEnrollment(found.id, g.id)) bad('Этот ученик уже состоит в выбранной группе', 409);
+      sid = found.id;
+    } else {
+      sid = uid();
+      const note = a.message ? ('Из заявки: ' + a.message).slice(0, 500) : '';
+      stmts.push(['INSERT INTO students (id, full_name, phone, parent_phone, birth_date, status, note, created_at) VALUES (?,?,?,?,?,?,?,?)',
+        sid, a.full_name, a.phone, '', '', 'active', note, today()]);
+    }
+    stmts.push(enrollStmt(sid, g.id));
+    stmts.push(['UPDATE applications SET status = ?, student_id = ?, group_id = ?, course_title = ?, updated_at = ? WHERE id = ?',
+      'enrolled', sid, g.id, g.course || g.name, Date.now(), a.id]);
+    await db.batch(stmts);
+    res.status(201).json({ student_id: sid, created: !found });
+  });
+
+  app.delete('/api/applications/:id', auth, async (req, res) => {
+    const r = await db.run('DELETE FROM applications WHERE id = ?', v.id(req.params.id, 'Заявка'));
+    if (!r.changes) bad('Заявка не найдена', 404);
+    res.json({ ok: true });
+  });
+
+  /* ---------------- LMS ---------------- */
+  mountLms(app, { db, cfg, adminAuth: auth });
+
   /* ---------------- статика и ошибки ---------------- */
+  // Песочница для запуска кода учеников: отдельная страница с собственной политикой и sandbox без allow-same-origin
+  // (уникальное происхождение: нет доступа к cookie, API и странице кабинета). Код приходит через postMessage только от родителя.
+  app.get('/api/sandbox', (req, res) => {
+    res.removeHeader('X-Frame-Options');
+    res.set('Content-Security-Policy', "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:; img-src data: https: blob:; media-src data: https:; connect-src 'none'; frame-ancestors 'self'; sandbox allow-scripts allow-modals allow-forms");
+    res.set('Cache-Control', 'no-store');
+    res.type('html').send(`<!doctype html><meta charset="utf-8"><body><script>
+addEventListener('message',function(e){if(e.source!==parent||typeof e.data!=='string')return;document.open();document.write(e.data);document.close();});
+parent.postMessage('sandbox-ready','*');
+</script>`);
+  });
   app.use('/api', (req, res) => res.status(404).json({ error: 'Маршрут не найден' }));
+  app.get('/lms', (req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'lms.html')));
+  app.get('/apply', (req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'apply.html')));
   app.use(express.static(path.join(__dirname, '..', 'public'), { index: 'index.html', maxAge: 0 }));
 
   // eslint-disable-next-line no-unused-vars

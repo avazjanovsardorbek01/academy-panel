@@ -18,6 +18,7 @@ const GROUP_STATUS = ['active', 'closed'];
 const ATT_STATUS = ['present', 'late', 'absent'];
 const REASONS = ['sick', 'excused', 'no_reason', 'other'];
 const METHODS = ['cash', 'card', 'transfer'];
+const APP_STATUS = ['new', 'contacted', 'enrolled', 'rejected'];
 
 const v = {
   text(x, label, { min = 0, max = 200, required = false } = {}) {
@@ -70,4 +71,4 @@ const v = {
   },
 };
 
-module.exports = { HttpError, bad, v, today, digits, STUDENT_STATUS, GROUP_STATUS, ATT_STATUS, REASONS, METHODS };
+module.exports = { HttpError, bad, v, today, digits, STUDENT_STATUS, GROUP_STATUS, ATT_STATUS, REASONS, METHODS, APP_STATUS };

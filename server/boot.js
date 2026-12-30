@@ -51,6 +51,7 @@ async function boot(env = process.env) {
     jwtSecret,
     cookieSecure: env.COOKIE_SECURE === 'true' || !!env.VERCEL,
     trustProxy: env.TRUST_PROXY === 'true' || !!env.VERCEL,
+    academyName: (env.ACADEMY_NAME || '').trim().slice(0, 80) || undefined,
   });
   return { app, db, admin };
 }

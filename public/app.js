@@ -32,6 +32,7 @@ const validPhone = p => { const d = String(p).replace(/\D/g, ''); return d.lengt
 
 /* иконки (feather-стиль) */
 const IC = {
+  gift:'<polyline points="20 12 20 22 4 22 4 12"/><rect x="2" y="7" width="20" height="5"/><line x1="12" y1="22" x2="12" y2="7"/><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z"/><path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/>',
   home:'<path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>',
   users:'<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
   layers:'<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>',
@@ -55,6 +56,9 @@ const IC = {
   alert:'<circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>',
   repeat:'<polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>',
   trend:'<polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/>',
+  key:'<circle cx="7.5" cy="15.5" r="4.5"/><path d="M21 2l-9.6 9.6M15.5 7.5l3 3"/>',
+  inbox:'<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
+  link:'<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
   cap:'<path d="M22 10L12 5 2 10l10 5 10-5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/>',
   reset:'<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>',
   clock:'<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
@@ -81,7 +85,7 @@ const PAY_ST = { paid: ['Оплачено', 'ok'], partial: ['Частично',
 /* =====================================================================
    Данные и API (все изменения идут через сервер)
    ===================================================================== */
-let db = { students: [], groups: [], enrollments: [], attendance: [], payments: [] };
+let db = { students: [], groups: [], enrollments: [], attendance: [], payments: [], applications: [], teachers: [], group_teachers: [], accounts: [] };
 let me = { login: '' };
 let sessionOn = false;
 
@@ -106,7 +110,7 @@ async function api(method, url, body) {
 }
 async function reload() {
   const d = await api('GET', '/api/bootstrap');
-  db = { students: d.students, groups: d.groups, enrollments: d.enrollments, attendance: d.attendance, payments: d.payments };
+  db = { students: d.students, groups: d.groups, enrollments: d.enrollments, attendance: d.attendance, payments: d.payments, applications: d.applications || [], teachers: d.teachers || [], group_teachers: d.group_teachers || [], accounts: d.accounts || [] };
   me = d.admin;
 }
 async function commit() { await reload(); render(); }
@@ -201,6 +205,7 @@ const ui = {
     groups: { status: 'active' },
     payments: { tab: 'all', q: '', group: '', method: '', from: '', to: '' },
     reports: { tab: 'att', from: monthStart(todayStr()), to: todayStr(), group: '' },
+    applications: { tab: '', q: '', group: '' }, access: { q: '', group: '' },   // tab '' = автоматически: «Новые», если они есть, иначе «Все»
   },
 };
 const att = { group: '', date: todayStr(), draft: {}, dirty: false };
@@ -209,16 +214,17 @@ const att = { group: '', date: todayStr(), draft: {}, dirty: false };
    Каркас
    ===================================================================== */
 const NAV = [
-  ['dashboard', 'Главная', 'home'], ['students', 'Ученики', 'users'], ['groups', 'Группы', 'layers'],
-  ['attendance', 'Перекличка', 'check'], ['payments', 'Оплаты', 'card'], ['reports', 'Отчёты', 'chart'], ['settings', 'Настройки', 'settings'],
+  ['dashboard', 'Главная', 'home'], ['applications', 'Заявки', 'inbox'], ['students', 'Ученики', 'users'], ['groups', 'Группы', 'layers'],
+  ['attendance', 'Перекличка', 'check'], ['payments', 'Оплаты', 'card'], ['reports', 'Отчёты', 'chart'], ['access', 'Доступы LMS', 'key'], ['shop', 'Магазин', 'gift'], ['settings', 'Настройки', 'settings'],
 ];
 function shell(page, content) {
   const title = (NAV.find(n => n[0] === page) || NAV[0])[1];
+  const nNew = newApps().length;
   const d = new Date();
   return `<div class="layout">
     <aside class="sidebar">
       <div class="brand"><div class="logo">${ico('cap', 24)}</div><div><b>EduPanel</b><small>Панель администратора</small></div></div>
-      <nav class="nav">${NAV.map(([k, l, i]) => `<a href="#/${k}" class="${k === page ? 'active' : ''}">${ico(i, 20)}<span>${l}</span></a>`).join('')}</nav>
+      <nav class="nav">${NAV.map(([k, l, i]) => `<a href="#/${k}" class="${k === page ? 'active' : ''}">${ico(i, 20)}<span>${l}</span>${k === 'applications' && nNew ? `<em class="nav-badge" title="Новых заявок: ${nNew}">${nNew}</em>` : ''}</a>`).join('')}</nav>
       <div class="side-foot"><span class="av">${esc(initials(me.login))}</span><div><b>${esc(me.login)}</b><small>Администратор</small></div>
       <button type="button" data-action="logout" title="Выйти" aria-label="Выйти">${ico('logout', 18)}</button></div>
     </aside>
@@ -264,7 +270,10 @@ function pageDashboard() {
   const recentAbs = db.attendance.filter(a => a.status === 'absent').sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6);
   const debtTop = [...debtRows].sort((a, b) => b.debt - a.debt).slice(0, 6);
 
+  const nNew = newApps().length;
   return `${pageHead('Добрый день 👋', 'Сводка по академии на сегодня')}
+  ${nNew ? `<div class="notice"><div class="nic">${ico('inbox', 22)}</div><div class="grow"><b>Новых заявок: ${nNew}</b><small>Кто-то хочет учиться: свяжитесь и запишите в группу</small></div>
+    <button class="btn primary" type="button" data-action="go" data-href="#/applications">Смотреть заявки ${ico('arrow', 16)}</button></div>` : ''}
   <div class="grid stats">
     <div class="card stat"><div class="bub a">${ico('users', 26)}</div><div><small>Всего учеников</small><b>${students.length}</b></div></div>
     <div class="card stat"><div class="bub c">${ico('layers', 26)}</div><div><small>Активных групп</small><b>${activeGroups.length}</b></div></div>
@@ -614,7 +623,248 @@ function reportBody() {
     ${pays.length > 200 ? `<div class="small muted" style="padding:12px 18px;border-top:1px solid var(--line)">В таблице первые 200 строк. В CSV попадут все ${pays.length}.</div>` : ''}</div>`;
 }
 
+/* ---------- Заявки ---------- */
+const APP_ST = { new: ['Новая', 'info'], contacted: ['Связались', 'warn'], enrolled: ['Записан', 'ok'], rejected: ['Отказ', 'gray'] };
+const digitsOf = s => String(s || '').replace(/\D/g, '');
+const A = id => db.applications.find(a => a.id === id);
+function newApps() { return db.applications.filter(a => a.status === 'new'); }
+const applyUrl = () => location.origin + '/apply';
+const appTab = () => ui.filters.applications.tab || (newApps().length ? 'new' : 'all');
+const fmtDateTime = ms => { const d = new Date(ms); return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+function timeAgo(ms) {
+  const m = Math.floor((Date.now() - ms) / 60000);
+  if (m < 1) return 'только что';
+  if (m < 60) return m + ' мин назад';
+  const h = Math.floor(m / 60);
+  if (h < 24) return h + ' ч назад';
+  return fmtDateTime(ms).slice(0, 10);
+}
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); return true; } catch (e) { /* пробуем запасной способ */ }
+  const ta = document.createElement('textarea'); ta.value = t; ta.style.cssText = 'position:fixed;opacity:0;top:0;left:0';
+  document.body.appendChild(ta); ta.select();
+  let ok = false; try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+  ta.remove(); return ok;
+}
+
+function appsTabs() {
+  const tab = appTab(), cnt = st => db.applications.filter(a => a.status === st).length;
+  const tabs = [['all', 'Все', db.applications.length], ['new', 'Новые', cnt('new')], ['contacted', 'Связались', cnt('contacted')], ['enrolled', 'Записаны', cnt('enrolled')], ['rejected', 'Отказ', cnt('rejected')]];
+  return `<div class="tabs" role="tablist">${tabs.map(([k, l, n]) => `<button type="button" class="${tab === k ? 'on' : ''}" data-action="app-tab" data-tab="${k}">${l}<span class="tab-n">${n}</span></button>`).join('')}</div>`;
+}
+function pageApplications() {
+  const f = ui.filters.applications;
+  const groups = db.groups.slice().sort((a, b) => a.name.localeCompare(b.name, 'ru')).map(g => [g.id, g.name]).concat([['__none', 'Курс не выбран']]);
+  return `${pageHead('Заявки', 'Те, кто хочет учиться: свяжитесь и запишите в группу', `<button class="btn ghost" type="button" data-action="app-copy">${ico('link', 18)} Скопировать ссылку</button>
+    <a class="btn primary" href="/apply" target="_blank" rel="noopener">${ico('arrow', 18)} Открыть форму</a>`)}
+  <div class="hint">Отправляйте эту ссылку в Telegram, Instagram и на сайт: <b>${esc(applyUrl())}</b>. Заявки появятся здесь, а в меню загорится счётчик новых.</div>
+  <div id="apps-tabs">${appsTabs()}</div>
+  <div class="card flush">
+    <div class="toolbar">
+      <div class="search">${ico('search', 18)}<input class="input" placeholder="Поиск по имени, телефону или комментарию" value="${esc(f.q)}" data-filter="applications.q" aria-label="Поиск"></div>
+      <select class="input" data-filter="applications.group" aria-label="Курс">${opts(groups, f.group, 'Все курсы')}</select>
+    </div>
+    <div id="apps-list">${appsList()}</div>
+  </div>`;
+}
+function appsList() {
+  const f = ui.filters.applications, tab = appTab(), q = f.q.trim().toLowerCase(), qd = digitsOf(q);
+  const list = db.applications.filter(a => {
+    if (tab !== 'all' && a.status !== tab) return false;
+    if (f.group === '__none' ? a.group_id : (f.group && a.group_id !== f.group)) return false;
+    if (q && !(a.full_name.toLowerCase().includes(q) || (qd && digitsOf(a.phone).includes(qd)) || String(a.message).toLowerCase().includes(q))) return false;
+    return true;
+  }).sort((a, b) => b.created_at - a.created_at);
+  if (!list.length) {
+    if (!db.applications.length) return empty('Заявок пока нет', 'Когда кто-то оставит заявку на странице записи, она появится здесь. Скопируйте ссылку выше и отправьте её тем, кто хочет учиться.', 'inbox');
+    return empty(tab === 'new' && !q && !f.group ? 'Новых заявок нет' : 'Ничего не найдено', 'Смените вкладку или фильтры', 'inbox');
+  }
+  return list.map(appItem).join('');
+}
+function appItem(a) {
+  const [stText, stKind] = APP_ST[a.status] || [a.status, 'gray'];
+  const g = G(a.group_id), id = esc(a.id);
+  const course = a.course_title || (g ? (g.course || g.name) : '');
+  const open = a.status === 'new' || a.status === 'contacted';
+  const btns = [];
+  if (a.status === 'new') btns.push(`<button class="btn soft sm" type="button" data-action="app-contacted" data-id="${id}">${ico('phone', 15)} Связались</button>`);
+  if (open) btns.push(`<button class="btn primary sm" type="button" data-action="app-enroll" data-id="${id}">${ico('tick', 15)} Записать</button>`);
+  if (a.status === 'rejected') btns.push(`<button class="btn soft sm" type="button" data-action="app-reopen" data-id="${id}">${ico('reset', 15)} Вернуть в новые</button>`);
+  if (a.status === 'enrolled' && S(a.student_id)) btns.push(`<button class="btn ghost sm" type="button" data-action="go" data-href="#/students/${esc(a.student_id)}">Открыть ученика ${ico('arrow', 15)}</button>`);
+  const icons = [];
+  if (open) icons.push(`<button class="icon-btn del" type="button" title="Отклонить" aria-label="Отклонить" data-action="app-reject" data-id="${id}">${ico('x')}</button>`);
+  icons.push(`<button class="icon-btn" type="button" title="Заметка" aria-label="Заметка" data-action="app-note" data-id="${id}">${ico('edit')}</button>`);
+  icons.push(`<button class="icon-btn del" type="button" title="Удалить" aria-label="Удалить" data-action="app-del" data-id="${id}">${ico('trash')}</button>`);
+  return `<div class="app-item">
+    <div class="app-top"><div class="person grow">${avatar(a.full_name)}<div><b>${esc(a.full_name)}</b><small><a href="tel:${esc(String(a.phone).replace(/[^\d+]/g, ''))}">${esc(a.phone)}</a></small></div></div>
+      <div class="app-meta">${badge(stText, stKind)}<small class="muted" title="${esc(fmtDateTime(a.created_at))}">${esc(timeAgo(a.created_at))}</small></div></div>
+    <div class="app-course${course ? '' : ' muted'}">${ico('layers', 15)} ${course ? esc(course) + (g && g.status === 'closed' ? ' (группа закрыта)' : '') : 'Курс не выбран: нужна консультация'}</div>
+    ${a.message ? `<div class="app-msg">${esc(a.message)}</div>` : ''}
+    ${a.note ? `<div class="app-note">${ico('edit', 14)}<span>${esc(a.note)}</span></div>` : ''}
+    <div class="app-actions">${btns.join('')}<span class="grow"></span>${icons.join('')}</div></div>`;
+}
+
 /* ---------- Настройки ---------- */
+/* =====================================================================
+   Доступы LMS: преподаватели и логины учеников
+   ===================================================================== */
+const TCH = id => db.teachers.find(t => t.id === id);
+const accOf = sid => db.accounts.find(a => a.student_id === sid);
+const lmsUrl = () => location.origin + '/lms';
+const teacherGroups = tid => db.group_teachers.filter(x => x.teacher_id === tid).map(x => G(x.group_id)).filter(Boolean);
+function genPw() {
+  const abc = 'abcdefghjkmnpqrstuvwxyz23456789', a = new Uint32Array(8); crypto.getRandomValues(a);
+  return [...a].map(n => abc[n % abc.length]).join('');
+}
+function teachersCard() {
+  const rows = db.teachers.map(t => {
+    const gs = teacherGroups(t.id);
+    return `<tr><td class="strong">${esc(t.full_name)}${t.status === 'disabled' ? ' ' + badge('Отключён', 'gray') : ''}</td><td class="nowrap"><code>${esc(t.login)}</code></td>
+      <td>${gs.length ? gs.map(g => `<span class="chip">${esc(g.name)}</span>`).join(' ') : '<span class="muted">группы не назначены</span>'}</td>
+      <td class="acts"><button class="btn soft sm" type="button" data-action="teacher-groups" data-id="${esc(t.id)}">Группы</button>
+      <button class="icon-btn" type="button" title="Новый пароль" aria-label="Новый пароль" data-action="teacher-pass" data-id="${esc(t.id)}">${ico('key')}</button>
+      <button class="icon-btn" type="button" title="Изменить" aria-label="Изменить" data-action="teacher-edit" data-id="${esc(t.id)}">${ico('edit')}</button>
+      <button class="icon-btn del" type="button" title="Удалить" aria-label="Удалить" data-action="teacher-del" data-id="${esc(t.id)}">${ico('trash')}</button></td></tr>`;
+  }).join('');
+  return `<div class="card flush" id="teachers-card"><div class="card-h" style="padding:18px 20px 0"><h3>Преподаватели</h3><button class="btn primary sm" type="button" data-action="teacher-new">${ico('plus', 16)} Добавить</button></div>
+    ${rows ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>ФИО</th><th>Логин</th><th>Группы</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
+      : empty('Преподавателей пока нет', 'Добавьте преподавателя и назначьте ему группы — он увидит их в кабинете /lms', 'users', 'sm')}</div>`;
+}
+function accStudents() {
+  const f = ui.filters.access, q = f.q.trim().toLowerCase();
+  let list = db.students.filter(s => s.status === 'active');
+  if (f.group) { const ids = new Set(membersOfGroup(f.group).map(x => x.id)); list = list.filter(s => ids.has(s.id)); }
+  if (q) list = list.filter(s => s.full_name.toLowerCase().includes(q) || (accOf(s.id) && accOf(s.id).login.toLowerCase().includes(q)));
+  list.sort(byName);
+  if (!list.length) return empty('Никого не найдено', '', 'search', 'sm');
+  return `<div class="table-wrap"><table class="tbl"><thead><tr><th>Ученик</th><th>Группы</th><th>Логин</th><th></th></tr></thead><tbody>${list.map(s => {
+    const a = accOf(s.id), gs = groupsOfStudent(s.id);
+    return `<tr><td class="strong">${esc(s.full_name)}</td><td>${gs.map(g => `<span class="chip">${esc(g.name)}</span>`).join(' ') || '<span class="muted">—</span>'}</td>
+      <td>${a ? `<code>${esc(a.login)}</code>` : '<span class="muted">нет доступа</span>'}</td>
+      <td class="acts"><button class="btn ${a ? 'ghost' : 'soft'} sm" type="button" data-action="acc-edit" data-id="${esc(s.id)}">${a ? 'Изменить' : 'Выдать доступ'}</button>
+      ${a ? `<button class="icon-btn del" type="button" title="Закрыть доступ" aria-label="Закрыть доступ" data-action="acc-del" data-id="${esc(s.id)}">${ico('trash')}</button>` : ''}</td></tr>`;
+  }).join('')}</tbody></table></div><div class="small muted" style="padding:12px 18px;border-top:1px solid var(--line)">Показано: ${list.length} · с доступом: ${list.filter(s => accOf(s.id)).length}</div>`;
+}
+function pageAccess() {
+  const f = ui.filters.access, groups = db.groups.filter(g => g.status === 'active').sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+  return `${pageHead('Доступы LMS', 'Кабинеты преподавателей и учеников: логины, пароли и привязка к группам')}
+  <div class="notice" style="margin-bottom:20px"><div class="grow"><b>Адрес кабинета:</b> <code>${esc(lmsUrl())}</code> — раздайте его преподавателям и ученикам вместе с логином и паролем.</div>
+    <button class="btn soft sm" type="button" data-action="lms-copy">${ico('link', 16)} Скопировать</button> <a class="btn ghost sm" href="/lms" target="_blank" rel="noopener">Открыть</a></div>
+  ${teachersCard()}
+  <div class="card flush" style="margin-top:20px"><div class="card-h" style="padding:18px 20px 0"><h3>Ученики</h3></div>
+    <div class="toolbar" style="padding:14px 20px">
+      <div class="search">${ico('search', 18)}<input class="input" placeholder="Поиск по имени или логину" value="${esc(f.q)}" data-filter="access.q" aria-label="Поиск"></div>
+      <select class="input" data-filter="access.group" aria-label="Группа">${opts(groups.map(g => [g.id, g.name]), f.group, 'Все группы')}</select>
+      <button class="btn primary sm" type="button" data-action="acc-bulk">${ico('key', 16)} Выдать доступы всей группе</button></div>
+    <div id="acc-list">${accStudents()}</div></div>`;
+}
+
+/* =====================================================================
+   Магазин CoinShop, заказы, баллы и коины учеников
+   ===================================================================== */
+let shopData = null, shopTab = 'orders';
+const ORDER_ST = { new: ['Новый', 'info'], done: ['Выдан', 'ok'], cancelled: ['Отменён', 'gray'] };
+async function loadShop() {
+  try { shopData = await api('GET', '/api/game/overview'); }
+  catch (e) { if (!e.silent) toast(e.message, 'error'); return; }
+  const r = $('#shop-root'); if (r) r.innerHTML = shopBody();
+}
+function pageShop() {
+  return `${pageHead('Магазин и баллы', 'Товары за коины, выдача заказов и начисления ученикам')}<div id="shop-root">${shopData ? shopBody() : '<div class="card"><div class="muted" style="padding:20px">Загрузка…</div></div>'}</div>`;
+}
+function shopBody() {
+  const d = shopData, newN = d.orders.filter(o => o.status === 'new').length;
+  const tabs = [['orders', 'Заказы' + (newN ? ' · ' + newN : '')], ['products', 'Товары'], ['points', 'Баллы и коины']];
+  return `<div class="tabs" style="margin-bottom:18px">${tabs.map(([k, l]) => `<button type="button" class="tab${shopTab === k ? ' on' : ''}" data-action="shop-tab" data-tab="${k}">${esc(l)}</button>`).join('')}</div>`
+    + (shopTab === 'orders' ? shopOrders(d) : shopTab === 'products' ? shopProducts(d) : shopPoints(d));
+}
+function shopOrders(d) {
+  if (!d.orders.length) return `<div class="card">${empty('Заказов пока нет', 'Когда ученик купит товар за коины, заказ появится здесь', 'gift')}</div>`;
+  return `<div class="card flush"><div class="table-wrap"><table class="tbl"><thead><tr><th>Дата</th><th>Ученик</th><th>Товары</th><th class="right">Коины</th><th>Статус</th><th></th></tr></thead><tbody>${d.orders.map(o => {
+    const st = ORDER_ST[o.status] || [o.status, 'gray'];
+    return `<tr><td class="nowrap">${esc(fmtDateTime(o.created_at))}</td><td class="strong">${esc(o.full_name)}</td>
+      <td>${o.items.map(i => `${esc(i.icon || '')} ${esc(i.title)} × ${i.qty}`).join('<br>')}</td><td class="right">${o.total}</td><td>${badge(st[0], st[1])}</td>
+      <td class="acts">${o.status === 'new' ? `<button class="btn soft sm" type="button" data-action="order-done" data-id="${esc(o.id)}">Выдан</button><button class="btn ghost sm" type="button" data-action="order-cancel" data-id="${esc(o.id)}">Отменить</button>` : ''}</td></tr>`;
+  }).join('')}</tbody></table></div></div>`;
+}
+function shopProducts(d) {
+  const add = `<div style="display:flex;justify-content:flex-end;margin-bottom:14px"><button class="btn primary" type="button" data-action="product-new">${ico('plus', 16)} Добавить товар</button></div>`;
+  if (!d.products.length) return add + `<div class="card">${empty('Товаров пока нет', 'Добавьте первый товар: ученики смогут купить его за коины', 'gift')}</div>`;
+  return add + `<div class="card flush"><div class="table-wrap"><table class="tbl"><thead><tr><th>Товар</th><th class="right">Цена, коинов</th><th class="right">Остаток</th><th>Показ</th><th></th></tr></thead><tbody>${d.products.map(p => `<tr>
+    <td class="strong"><span style="font-size:20px;margin-right:8px">${esc(p.icon)}</span>${esc(p.title)}${p.description ? `<div class="small muted">${esc(p.description)}</div>` : ''}</td>
+    <td class="right">${p.price}</td><td class="right">${p.stock === null ? '∞' : p.stock}</td><td>${p.active ? badge('В магазине', 'ok') : badge('Скрыт', 'gray')}</td>
+    <td class="acts"><button class="icon-btn" type="button" title="Изменить" aria-label="Изменить" data-action="product-edit" data-id="${esc(p.id)}">${ico('edit')}</button>
+    <button class="icon-btn del" type="button" title="Удалить" aria-label="Удалить" data-action="product-del" data-id="${esc(p.id)}">${ico('trash')}</button></td></tr>`).join('')}</tbody></table></div></div>`;
+}
+function shopPoints(d) {
+  const r = d.rules, students = db.students.filter(s => s.status === 'active').sort(byName);
+  const rule = (k, label, hint) => `<div class="field"><label>${label}</label><input class="input" type="number" name="${k}" min="0" max="1000" step="1" value="${r[k]}" required><div class="small muted">${hint}</div></div>`;
+  return `<div class="grid2" style="align-items:start">
+    <div class="card"><div class="card-h"><h3>Начислить или списать</h3></div>
+      <form data-form="adjust">
+        <div class="field"><label>Ученик</label><select class="input" name="student_id" required>${opts(students.map(s => [s.id, s.full_name]), '', 'Выберите ученика')}</select></div>
+        <div class="grid2"><div class="field"><label>Баллы</label><input class="input" type="number" name="points" step="1" placeholder="0"></div>
+        <div class="field"><label>Коины</label><input class="input" type="number" name="coins" step="1" placeholder="0"></div></div>
+        <div class="field"><label>Причина</label><input class="input" name="reason" maxlength="120" placeholder="Например: победа в хакатоне"></div>
+        <div class="small muted" style="margin-bottom:12px">Минус списывает. Баллы влияют на рейтинг, коины можно потратить в магазине.</div>
+        <button class="btn primary" type="submit">Применить</button></form></div>
+    <div class="card"><div class="card-h"><h3>Правила начисления</h3></div>
+      <form data-form="rules">
+        ${rule('lesson_points', 'Баллы за пройденный урок', 'Начисляются один раз за урок')}${rule('lesson_coins', 'Коины за пройденный урок', '')}
+        ${rule('quiz_points', 'Баллы за верный ответ в тесте', 'Только за улучшение лучшего результата')}${rule('quiz_coins', 'Коины за верный ответ в тесте', '')}
+        ${rule('task_coins_per_10', 'Коины за каждые 10 баллов оценки', 'Баллы за задание равны оценке преподавателя')}
+        <button class="btn primary" type="submit">Сохранить правила</button></form></div></div>
+    <div class="card flush" style="margin-top:20px"><div class="card-h" style="padding:18px 20px 0"><h3>Лидеры по баллам</h3></div>
+      ${d.top.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>#</th><th>Ученик</th><th class="right">Баллы</th><th class="right">Коины</th></tr></thead><tbody>${d.top.map((t, i) => `<tr><td>${i + 1}</td><td class="strong">${esc(t.full_name)}</td><td class="right">${t.points}</td><td class="right">${t.coins}</td></tr>`).join('')}</tbody></table></div>` : empty('Начислений пока нет', '', 'chart', 'sm')}</div>`;
+}
+function productForm(p) {
+  modal(p ? 'Изменить товар' : 'Новый товар', `<form data-form="product" data-id="${p ? esc(p.id) : ''}">
+    <div class="grid2">${field('Название *', `<input class="input" name="title" required maxlength="80" value="${esc(p ? p.title : '')}" placeholder="Кружка NextCode">`)}
+    ${field('Значок (эмодзи)', `<input class="input" name="icon" maxlength="8" value="${esc(p ? p.icon : '🎁')}">`)}</div>
+    ${field('Описание', `<input class="input" name="description" maxlength="300" value="${esc(p ? p.description : '')}">`)}
+    <div class="grid2">${field('Цена в коинах *', `<input class="input" type="number" name="price" required min="1" step="1" value="${p ? p.price : ''}">`)}
+    ${field('Остаток (пусто — без ограничения)', `<input class="input" type="number" name="stock" min="0" step="1" value="${p && p.stock !== null ? p.stock : ''}">`)}</div>
+    <label class="check"><input type="checkbox" name="active" ${!p || p.active ? 'checked' : ''}> Показывать в магазине</label>
+    <div class="modal-foot"><button class="btn ghost" type="button" data-action="modal-close">Отмена</button><button class="btn primary" type="submit">${p ? 'Сохранить' : 'Добавить'}</button></div></form>`);
+}
+function teacherForm(t) {
+  modal(t ? 'Изменить преподавателя' : 'Новый преподаватель', `<form data-form="teacher" data-id="${t ? esc(t.id) : ''}">
+    ${field('ФИО *', `<input class="input" name="full_name" required maxlength="80" value="${t ? esc(t.full_name) : ''}">`)}
+    ${field('Логин *', `<input class="input" name="login" required maxlength="32" autocapitalize="none" autocomplete="off" value="${t ? esc(t.login) : ''}" placeholder="например, aziz.k">`)}
+    ${t ? field('Статус', `<select class="input" name="status"><option value="active"${t.status === 'active' ? ' selected' : ''}>Активен</option><option value="disabled"${t.status === 'disabled' ? ' selected' : ''}>Отключён (вход закрыт)</option></select>`)
+        : field('Пароль * (минимум 6 символов)', `<div class="pw-row"><input class="input" name="password" required minlength="6" maxlength="72" autocomplete="new-password" value="${genPw()}"></div><div class="hint">Пароль сгенерирован, его можно изменить. Передайте его преподавателю — потом он не будет виден.</div>`)}
+    <div class="modal-foot"><button class="btn ghost" type="button" data-action="modal-close">Отмена</button><button class="btn primary" type="submit">Сохранить</button></div></form>`);
+}
+function passForm(kind, id, name, login) {
+  modal('Новый пароль', `<form data-form="newpass" data-kind="${kind}" data-id="${esc(id)}"><p class="muted" style="margin-bottom:14px">${esc(name)} · логин <code>${esc(login)}</code>. Прежние сессии будут закрыты.</p>
+    ${field('Новый пароль * (минимум 6 символов)', `<input class="input" name="password" required minlength="6" maxlength="72" autocomplete="new-password" value="${genPw()}">`)}
+    <div class="modal-foot"><button class="btn ghost" type="button" data-action="modal-close">Отмена</button><button class="btn primary" type="submit">Сменить пароль</button></div></form>`);
+}
+function accForm(sid) {
+  const st = S(sid); if (!st) return; const a = accOf(sid);
+  const parts = st.full_name.trim().toLowerCase().split(/\s+/);
+  const suggest = a ? a.login : ((parts[0] || 'student').replace(/[^a-z0-9]/g, '') || 'student') + ((parts[1] || '')[0] || '').replace(/[^a-z0-9]/g, '') + Math.floor(10 + Math.random() * 90);
+  modal(a ? 'Доступ ученика' : 'Выдать доступ ученику', `<form data-form="acc" data-id="${esc(sid)}"><p class="muted" style="margin-bottom:14px">Ученик: <b style="color:var(--text)">${esc(st.full_name)}</b></p>
+    ${field('Логин * (латиница, цифры, . _ -)', `<input class="input" name="login" required maxlength="32" autocapitalize="none" autocomplete="off" value="${esc(suggest)}">`)}
+    ${field(a ? 'Новый пароль (оставьте пустым, чтобы не менять)' : 'Пароль * (минимум 6 символов)', `<input class="input" name="password" ${a ? '' : 'required'} minlength="6" maxlength="72" autocomplete="new-password" value="${a ? '' : genPw()}">`)}
+    <div class="modal-foot"><button class="btn ghost" type="button" data-action="modal-close">Отмена</button><button class="btn primary" type="submit">Сохранить</button></div></form>`);
+}
+function tgroupsForm(tid) {
+  const t = TCH(tid); if (!t) return; const mine = new Set(teacherGroups(tid).map(g => g.id));
+  const gs = db.groups.slice().sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+  modal('Группы преподавателя', `<form data-form="tgroups" data-id="${esc(tid)}"><p class="muted" style="margin-bottom:12px">${esc(t.full_name)} увидит отмеченные группы в своём кабинете.</p>
+    <div class="check-list">${gs.map(g => `<label class="check"><input type="checkbox" name="g" value="${esc(g.id)}"${mine.has(g.id) ? ' checked' : ''}> <span><b>${esc(g.name)}</b> <span class="muted small">${esc(g.course || '')}${g.status === 'closed' ? ' · закрыта' : ''}</span></span></label>`).join('') || '<div class="muted">Групп нет</div>'}</div>
+    <div class="modal-foot"><button class="btn ghost" type="button" data-action="modal-close">Отмена</button><button class="btn primary" type="submit">Сохранить</button></div></form>`);
+}
+function bulkResult(created, groupName) {
+  const text = created.map(c => `${c.full_name}\t${c.login}\t${c.password}`).join('\n');
+  modal('Доступы выданы', `${created.length ? `<p class="muted" style="margin-bottom:12px">Группа «${esc(groupName)}». <b style="color:var(--text)">Пароли показаны один раз</b> — сохраните или скопируйте их сейчас.</p>
+    <div class="table-wrap"><table class="tbl compact" style="min-width:0"><thead><tr><th>Ученик</th><th>Логин</th><th>Пароль</th></tr></thead><tbody>${created.map(c => `<tr><td>${esc(c.full_name)}</td><td><code>${esc(c.login)}</code></td><td><code>${esc(c.password)}</code></td></tr>`).join('')}</tbody></table></div>
+    <textarea id="bulk-text" hidden>${esc(text)}</textarea>`
+    : '<p class="muted">У всех учеников этой группы доступ уже есть.</p>'}
+    <div class="modal-foot">${created.length ? `<button class="btn soft" type="button" data-action="bulk-copy">${ico('link', 16)} Скопировать всё</button>` : ''}<button class="btn primary" type="button" data-action="modal-close">Готово</button></div>`);
+}
+
 function pageSettings() {
   return `${pageHead('Настройки', 'Безопасность и данные')}
   <div class="grid cols-2e">
@@ -625,7 +875,7 @@ function pageSettings() {
         <div class="field"><label>Повторите новый пароль</label><input class="input" type="password" name="pw2" required minlength="6" autocomplete="new-password"></div>
         <button class="btn primary" type="submit">Сохранить пароль</button></form></div>
     <div class="card"><div class="card-h"><h3>Данные</h3></div>
-      <p class="muted small" style="margin-bottom:10px">Хранилище: <b id="storageInfo">проверяю…</b></p>
+      <p class="muted small" style="margin-bottom:10px">Где хранятся данные: <b id="storageInfo">проверяю…</b></p>
       <p class="muted small" style="margin-bottom:16px">Здесь можно скачать выгрузку всех записей в JSON. О резервных копиях базы см. README.</p>
       <div style="display:flex;flex-direction:column;gap:10px;align-items:flex-start">
         <button class="btn ghost" type="button" data-action="data-export">${ico('download', 16)} Скачать выгрузку (JSON)</button></div></div>
@@ -646,6 +896,7 @@ async function loadStorageInfo() {
     const h = await (await fetch('/api/health', { credentials: 'same-origin' })).json();
     text = h.storage === 'cloud' ? 'облачная база Turso (данные сохраняются постоянно)' : 'локальный файл на сервере (data/academy.db)';
     if (h.version) text += ' · версия ' + h.version;
+    text += ` · сейчас в базе: учеников ${db.students.length}, групп ${db.groups.length}`;
   } catch (e) { /* не критично: просто покажем «не удалось определить» */ }
   const el = $('#storageInfo'); if (el) el.textContent = text;
 }
@@ -654,21 +905,49 @@ function render() {
   if (!sessionOn) { app.innerHTML = loginView(); return; }
   const r = parseRoute();
   const pages = { dashboard: () => pageDashboard(), students: id => id ? pageStudent(id) : pageStudents(), groups: id => id ? pageGroup(id) : pageGroups(),
-    attendance: () => pageAttendance(), payments: () => pagePayments(), reports: () => pageReports(), settings: () => pageSettings() };
+    attendance: () => pageAttendance(), payments: () => pagePayments(), reports: () => pageReports(), settings: () => pageSettings(),
+    applications: () => pageApplications(), access: () => pageAccess(), shop: () => pageShop() };
   const page = pages[r.page] ? r.page : 'dashboard';
   let content;
   try { content = pages[page](r.id); }
   catch (e) { console.error(e); content = `<div class="card">${empty('Ошибка отображения страницы', String(e.message || e), 'alert')}</div>`; }
   app.innerHTML = shell(page, content);
   if (page === 'settings') loadStorageInfo();
+  if (page === 'shop') loadShop();
 }
 const regions = {
+  access: () => { const r = $('#acc-list'); if (r) r.innerHTML = accStudents(); },
   students: () => { const r = $('#students-table'); if (r) r.innerHTML = studentsTable(); },
   groups: () => { const r = $('#groups-grid'); if (r) r.innerHTML = groupsGrid(); },
   payments: () => { const r = $('#pay-body'); if (r) r.innerHTML = payBody(); },
   reports: () => { const r = $('#report-body'); if (r) r.innerHTML = reportBody(); },
+  applications: () => { const r = $('#apps-list'), t = $('#apps-tabs'); if (r) r.innerHTML = appsList(); if (t) t.innerHTML = appsTabs(); },
 };
 const refreshAtt = () => { const b = $('#att-body'); if (b) b.innerHTML = attBody(); };
+
+/* Заявки приходят снаружи, пока администратор работает в панели, поэтому список заявок подтягивается сам:
+   при открытии «Главной» и «Заявок», при возврате на вкладку браузера и раз в 30 секунд. Остальные данные меняет только сам администратор. */
+const appsSignature = list => list.map(a => a.id + ':' + a.status + ':' + a.updated_at).join('|');
+function paintBadge() {
+  const n = newApps().length, link = document.querySelector('.nav a[href="#/applications"]');
+  if (!link) return;
+  let b = link.querySelector('.nav-badge');
+  if (n && !b) { b = document.createElement('em'); b.className = 'nav-badge'; link.appendChild(b); }
+  if (b) { if (n) { b.textContent = n; b.title = 'Новых заявок: ' + n; } else b.remove(); }
+}
+async function syncApplications() {
+  if (!sessionOn || document.hidden) return;
+  let d;
+  try { d = await api('GET', '/api/applications'); } catch (e) { return; }
+  if (appsSignature(d.applications) === appsSignature(db.applications)) return;
+  db.applications = d.applications;
+  paintBadge();
+  const page = parseRoute().page, busy = $('#modal-root').firstChild || $('#confirm-root').firstChild;
+  if (page === 'applications') regions.applications();
+  else if (page === 'dashboard' && !busy) render();
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) syncApplications(); });
+setInterval(syncApplications, 30000);
 
 /* =====================================================================
    Формы (модальные окна)
@@ -694,6 +973,8 @@ function openGroupForm(id) {
     ${field('Название *', `<input class="input" name="name" required maxlength="80" value="${esc(g ? g.name : '')}" placeholder="Например, Frontend-2">`)}
     <div class="grid2">${field('Курс / направление', `<input class="input" name="course" maxlength="120" value="${esc(g ? g.course : '')}">`)}
     ${field('Преподаватель', `<input class="input" name="teacher" maxlength="120" value="${esc(g ? g.teacher : '')}">`)}</div>
+    ${field('Филиал (для рейтинга учеников)', `<input class="input" name="branch" maxlength="60" value="${esc(g ? g.branch || '' : '')}" placeholder="Например: Sergeli">`)}
+    <label class="check" style="margin:2px 0 12px"><input type="checkbox" name="strict_deadline" ${g && g.strict_deadline ? 'checked' : ''}> Строгие дедлайны (для Senior-групп): у каждого домашнего задания обязателен срок сдачи, после срока ученик не сможет отправить работу</label>
     ${field('Дни занятий *', `<div class="daypick">${DAY_ORDER.map(d => `<label><input type="checkbox" name="days" value="${d}" ${g && g.days.includes(d) ? 'checked' : ''}><span>${DAYS[d]}</span></label>`).join('')}</div>`)}
     <div class="grid2">${field('Начало *', `<input class="input" type="time" name="time_start" required value="${esc(g ? g.time_start : '14:00')}">`)}
     ${field('Конец *', `<input class="input" type="time" name="time_end" required value="${esc(g ? g.time_end : '16:00')}">`)}</div>
@@ -740,6 +1021,25 @@ function payRecalc(form, which) {
   const hint = $('#payHint'); if (hint) hint.innerHTML = payHint(sid, gid, per, id);
   if (!id) { const i = payInfo(sid, gid, per, null); if (i) el.amount.value = i.rest || ''; }
 }
+function openEnrollForm(id) {
+  const a = A(id); if (!a) return;
+  const groups = db.groups.filter(g => g.status === 'active').sort((x, y) => x.name.localeCompare(y.name, 'ru'));
+  if (!groups.length) return toast('Сначала создайте активную группу на странице «Группы»', 'error');
+  const sel = groups.some(g => g.id === a.group_id) ? a.group_id : '';
+  const same = db.students.find(s => digitsOf(s.phone) === digitsOf(a.phone) && s.full_name.toLowerCase() === a.full_name.toLowerCase());
+  modal('Записать в группу', `<form data-form="enroll" data-id="${esc(a.id)}">
+    <p class="muted" style="margin-bottom:14px">Заявитель: <b style="color:var(--text)">${esc(a.full_name)}</b><br>${esc(a.phone)}${a.course_title ? '<br>Хотел(а): <b style="color:var(--text)">' + esc(a.course_title) + '</b>' : ''}</p>
+    ${field('Группа *', `<select class="input" name="group_id" required>${opts(groups.map(g => [g.id, `${g.name} · ${schedText(g)} · ${money(g.price)}`]), sel, 'Выберите группу')}</select>`)}
+    <div class="hint">${same ? 'Такой ученик уже есть в базе: он будет записан в выбранную группу, дубликат не создаётся.' : 'Будет создан ученик с этим именем и телефоном и записан в группу. Телефон родителя и дату рождения можно добавить позже в карточке ученика.'}</div>
+    <div class="modal-foot"><button class="btn ghost" type="button" data-action="modal-close">Отмена</button><button class="btn primary" type="submit">Записать</button></div></form>`);
+}
+function openAppNote(id) {
+  const a = A(id); if (!a) return;
+  modal('Заметка к заявке', `<form data-form="appnote" data-id="${esc(a.id)}">
+    <p class="muted" style="margin-bottom:14px"><b style="color:var(--text)">${esc(a.full_name)}</b>, ${esc(a.phone)}</p>
+    ${field('Заметка (видите только вы)', `<textarea class="input" name="note" maxlength="500" placeholder="Например: позвонили, придёт на пробное занятие в пятницу">${esc(a.note)}</textarea>`)}
+    <div class="modal-foot"><button class="btn ghost" type="button" data-action="modal-close">Отмена</button><button class="btn primary" type="submit">Сохранить</button></div></form>`);
+}
 function openTransfer(sid, gid) {
   const s = S(sid), targets = db.groups.filter(g => g.status === 'active' && g.id !== gid && !groupsOfStudent(sid).some(x => x.id === g.id));
   if (!s) return;
@@ -756,6 +1056,24 @@ function openTransfer(sid, gid) {
 const err = m => toast(m, 'error');
 const enc = encodeURIComponent;
 const forms = {
+  async product(f, fd, ds) {
+    const body = { title: String(fd.get('title')).trim(), icon: String(fd.get('icon') || '').trim(), description: String(fd.get('description') || '').trim(), price: Number(fd.get('price')),
+      stock: String(fd.get('stock') || '').trim() === '' ? null : Number(fd.get('stock')), active: fd.get('active') ? 1 : 0 };
+    if (!body.title) return err('Введите название товара');
+    if (!Number.isInteger(body.price) || body.price < 1) return err('Цена: целое число коинов от 1');
+    if (ds.id) await api('PUT', '/api/game/products/' + enc(ds.id), body); else await api('POST', '/api/game/products', body);
+    toast('Товар сохранён'); closeModal(); await loadShop();
+  },
+  async adjust(f, fd) {
+    const body = { student_id: String(fd.get('student_id')), points: fd.get('points'), coins: fd.get('coins'), reason: String(fd.get('reason') || '').trim() };
+    if (!body.student_id) return err('Выберите ученика');
+    const r = await api('POST', '/api/game/adjust', body);
+    toast(`Готово. Теперь у ученика ${r.points} баллов и ${r.coins} коинов`); await loadShop();
+  },
+  async rules(f, fd) {
+    const body = {}; ['lesson_points', 'lesson_coins', 'quiz_points', 'quiz_coins', 'task_coins_per_10'].forEach(k => { body[k] = Number(fd.get(k)); });
+    await api('PUT', '/api/game/rules', body); toast('Правила сохранены'); await loadShop();
+  },
   async login(f, fd) {
     const login = String(fd.get('login')).trim(), password = String(fd.get('password'));
     try {
@@ -765,6 +1083,42 @@ const forms = {
     sessionOn = true;
     if (!location.hash || location.hash === '#/' || location.hash === '#') location.hash = '#/dashboard';
     render(); window.scrollTo(0, 0);
+  },
+  async enroll(f, fd, ds) {
+    const gid = String(fd.get('group_id')); if (!G(gid)) return err('Выберите группу');
+    const r = await api('POST', '/api/applications/' + enc(ds.id) + '/enroll', { group_id: gid });
+    closeModal(); toast(r.created ? 'Ученик создан и записан в группу' : 'Существующий ученик записан в группу'); await commit();
+  },
+  async teacher(f, fd, ds) {
+    const body = { full_name: String(fd.get('full_name')).trim(), login: String(fd.get('login')).trim() };
+    if (ds.id) { body.status = String(fd.get('status')); await api('PUT', '/api/teachers/' + enc(ds.id), body); toast('Преподаватель обновлён'); }
+    else { body.password = String(fd.get('password')); await api('POST', '/api/teachers', body); toast('Преподаватель добавлен. Передайте ему логин и пароль'); }
+    closeModal(); await commit();
+  },
+  async newpass(f, fd, ds) {
+    const pw = String(fd.get('password'));
+    if (ds.kind === 'teacher') await api('POST', '/api/teachers/' + enc(ds.id) + '/password', { password: pw });
+    else await api('POST', '/api/students/' + enc(ds.id) + '/account', { login: accOf(ds.id).login, password: pw });
+    closeModal(); toast('Пароль изменён: ' + pw); await commit();
+  },
+  async acc(f, fd, ds) {
+    const login = String(fd.get('login')).trim(), pw = String(fd.get('password') || '');
+    await api('POST', '/api/students/' + enc(ds.id) + '/account', pw ? { login, password: pw } : { login });
+    closeModal(); toast(pw ? 'Доступ сохранён. Пароль: ' + pw : 'Доступ сохранён'); await commit();
+  },
+  async tgroups(f, fd, ds) {
+    const want = new Set(fd.getAll('g')), had = new Set(teacherGroups(ds.id).map(g => g.id));
+    for (const g of db.groups) {
+      if (want.has(g.id) === had.has(g.id)) continue;
+      const ids = new Set(db.group_teachers.filter(x => x.group_id === g.id).map(x => x.teacher_id));
+      if (want.has(g.id)) ids.add(ds.id); else ids.delete(ds.id);
+      await api('PUT', '/api/groups/' + enc(g.id) + '/teachers', { teacher_ids: [...ids] });
+    }
+    closeModal(); toast('Группы преподавателя сохранены'); await commit();
+  },
+  async appnote(f, fd, ds) {
+    await api('PATCH', '/api/applications/' + enc(ds.id), { note: String(fd.get('note') || '').trim() });
+    closeModal(); toast('Заметка сохранена'); await commit();
   },
   async student(f, fd, ds) {
     const name = String(fd.get('full_name')).trim().replace(/\s+/g, ' '), phone = String(fd.get('phone')).trim(), par = String(fd.get('parent_phone') || '').trim();
@@ -793,7 +1147,7 @@ const forms = {
     if (!ts || !te || te <= ts) return err('Время окончания должно быть позже начала');
     if (!Number.isFinite(price) || price < 0) return err('Укажите корректную стоимость');
     if (!start) return err('Укажите дату старта');
-    const body = { name, course: String(fd.get('course') || '').trim(), teacher: String(fd.get('teacher') || '').trim(), days, time_start: ts, time_end: te, price: Math.round(price), start_date: start };
+    const body = { name, course: String(fd.get('course') || '').trim(), teacher: String(fd.get('teacher') || '').trim(), strict_deadline: fd.get('strict_deadline') === 'on', branch: String(fd.get('branch') || '').trim(), days, time_start: ts, time_end: te, price: Math.round(price), start_date: start };
     if (ds.id) { body.status = String(fd.get('status')); await api('PUT', '/api/groups/' + enc(ds.id), body); toast('Группа сохранена'); }
     else { await api('POST', '/api/groups', body); toast('Группа создана'); }
     closeModal(); await commit();
@@ -836,6 +1190,20 @@ const leaveGroup = (sid, gid) => api('POST', '/api/enrollments/leave', { student
 const joinGroup = (sid, gid) => api('POST', '/api/enrollments', { student_id: sid, group_id: gid });
 
 const actions = {
+  'shop-tab': el => { shopTab = el.dataset.tab; const r = $('#shop-root'); if (r && shopData) r.innerHTML = shopBody(); },
+  'product-new': () => productForm(null),
+  'product-edit': el => { const p = shopData && shopData.products.find(x => x.id === el.dataset.id); if (p) productForm(p); },
+  'product-del': async el => {
+    const p = shopData && shopData.products.find(x => x.id === el.dataset.id); if (!p) return;
+    if (!(await confirmDialog(`Удалить товар «${p.title}»? В уже оформленных заказах он останется.`, { ok: 'Удалить' }))) return;
+    await api('DELETE', '/api/game/products/' + enc(p.id)); toast('Товар удалён'); await loadShop();
+  },
+  'order-done': async el => { await api('PATCH', '/api/game/orders/' + enc(el.dataset.id), { status: 'done' }); toast('Заказ отмечен выданным'); await loadShop(); },
+  'order-cancel': async el => {
+    const o = shopData && shopData.orders.find(x => x.id === el.dataset.id); if (!o) return;
+    if (!(await confirmDialog(`Отменить заказ ${o.full_name}? Коины (${o.total}) вернутся ученику, товар вернётся на склад.`, { ok: 'Отменить заказ' }))) return;
+    await api('PATCH', '/api/game/orders/' + enc(o.id), { status: 'cancelled' }); toast('Заказ отменён, коины возвращены'); await loadShop();
+  },
   'nav-toggle': () => { const l = $('.layout'); if (l) l.classList.toggle('nav-open'); },
   'nav-close': () => { const l = $('.layout'); if (l) l.classList.remove('nav-open'); },
   go: el => { location.hash = el.dataset.href; },
@@ -883,6 +1251,45 @@ const actions = {
     await leaveGroup(el.dataset.sid, el.dataset.gid); toast('Ученик убран из группы'); await commit();
   },
   'member-transfer': el => openTransfer(el.dataset.sid, el.dataset.gid),
+
+  'app-tab': el => { ui.filters.applications.tab = el.dataset.tab; render(); },
+  'app-copy': async () => { const u = applyUrl(); if (await copyText(u)) toast('Ссылка скопирована'); else err('Не удалось скопировать. Скопируйте вручную: ' + u); },
+  'app-contacted': async el => { await api('PATCH', '/api/applications/' + enc(el.dataset.id), { status: 'contacted' }); toast('Отмечено: связались'); await commit(); },
+  'app-reopen': async el => { await api('PATCH', '/api/applications/' + enc(el.dataset.id), { status: 'new' }); toast('Заявка возвращена в новые'); await commit(); },
+  'app-reject': async el => {
+    const a = A(el.dataset.id); if (!a) return;
+    if (!(await confirmDialog(`Отклонить заявку от «${a.full_name}»? Её можно будет вернуть в новые.`, { title: 'Отклонить заявку?', ok: 'Отклонить' }))) return;
+    await api('PATCH', '/api/applications/' + enc(a.id), { status: 'rejected' }); toast('Заявка отклонена'); await commit();
+  },
+  'app-enroll': el => openEnrollForm(el.dataset.id),
+  'lms-copy': async () => { if (await copyText(lmsUrl())) toast('Адрес кабинета скопирован'); else err('Не удалось скопировать'); },
+  'teacher-new': () => teacherForm(null),
+  'teacher-edit': el => teacherForm(TCH(el.dataset.id)),
+  'teacher-pass': el => { const t = TCH(el.dataset.id); if (t) passForm('teacher', t.id, t.full_name, t.login); },
+  'teacher-groups': el => tgroupsForm(el.dataset.id),
+  'teacher-del': async el => {
+    const t = TCH(el.dataset.id); if (!t) return;
+    if (!(await confirmDialog(`Удалить преподавателя «${t.full_name}»? Его уроки и задания в группах сохранятся, но доступ закроется.`, { title: 'Удалить преподавателя?', ok: 'Удалить' }))) return;
+    await api('DELETE', '/api/teachers/' + enc(t.id)); toast('Преподаватель удалён'); await commit();
+  },
+  'acc-edit': el => accForm(el.dataset.id),
+  'acc-del': async el => {
+    const st = S(el.dataset.id); if (!st) return;
+    if (!(await confirmDialog(`Закрыть доступ в кабинет для «${st.full_name}»? Оценки и сданные работы сохранятся.`, { title: 'Закрыть доступ?', ok: 'Закрыть' }))) return;
+    await api('DELETE', '/api/students/' + enc(st.id) + '/account'); toast('Доступ закрыт'); await commit();
+  },
+  'acc-bulk': async () => {
+    const gid = ui.filters.access.group, g = G(gid); if (!g) return err('Выберите группу в фильтре справа от поиска');
+    const r = await api('POST', '/api/groups/' + enc(gid) + '/accounts', {});
+    await commit(); bulkResult(r.created, g.name);
+  },
+  'bulk-copy': async () => { const t = $('#bulk-text'); if (t && await copyText(t.value)) toast('Скопировано: ФИО, логин, пароль'); else err('Не удалось скопировать'); },
+  'app-note': el => openAppNote(el.dataset.id),
+  'app-del': async el => {
+    const a = A(el.dataset.id); if (!a) return;
+    if (!(await confirmDialog(`Заявка от «${a.full_name}» будет удалена без возможности восстановления.` + (a.status === 'enrolled' ? ' Ученик в базе останется.' : ''), { title: 'Удалить заявку?', ok: 'Удалить' }))) return;
+    await api('DELETE', '/api/applications/' + enc(a.id)); toast('Заявка удалена'); await commit();
+  },
 
   'att-go': async el => {
     if (att.dirty && !(await confirmDialog('Есть несохранённые отметки. Открыть другую группу без сохранения?', { ok: 'Открыть' }))) return;
@@ -981,6 +1388,7 @@ function onFilter(el) {
   const [page, key] = el.dataset.filter.split('.');
   if (page === 'att') return attFilter(key, el.value);
   const f = ui.filters[page]; if (!f || !(key in f)) return;
+  if (f[key] === el.value) return;   // blur после ввода шлёт «change»: лишняя перерисовка съедала клик по кнопке
   f[key] = el.value; if (regions[page]) regions[page]();
 }
 document.addEventListener('input', e => {

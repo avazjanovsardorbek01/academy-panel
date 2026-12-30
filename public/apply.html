@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Запись на курс</title>
+<meta name="description" content="Оставьте заявку на обучение — мы свяжемся с вами и подберём группу.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/apply.css">
+</head>
+<body>
+<div class="apply">
+  <aside class="apply-art">
+    <div class="apply-brand"><span class="apply-logo" aria-hidden="true">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10L12 5 2 10l10 5 10-5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg></span>
+      <b id="academyName">Академия</b></div>
+    <div class="apply-pitch">
+      <h1>Запишитесь на курс</h1>
+      <p>Оставьте заявку: мы позвоним, ответим на вопросы и подберём удобную группу.</p>
+      <ul>
+        <li><span>1</span>Выберите курс и оставьте контакты</li>
+        <li><span>2</span>Мы свяжемся с вами в ближайшее время</li>
+        <li><span>3</span>Договоримся о пробном занятии</li>
+      </ul>
+    </div>
+  </aside>
+
+  <main class="apply-main">
+    <div class="apply-card">
+      <form id="applyForm" novalidate autocomplete="on">
+        <h2>Заявка на обучение</h2>
+        <p class="apply-sub">Это займёт меньше минуты</p>
+
+        <div class="field"><label for="fullName">Имя и фамилия *</label>
+          <input class="input" id="fullName" name="full_name" maxlength="120" autocomplete="name" placeholder="Например, Азиза Каримова" required></div>
+        <div class="field"><label for="phone">Телефон *</label>
+          <input class="input" id="phone" name="phone" type="tel" maxlength="25" autocomplete="tel" inputmode="tel" placeholder="+998 90 123 45 67" required></div>
+
+        <div class="field"><span class="lbl" id="coursesLbl">Курс</span>
+          <div id="courses" class="courses" role="radiogroup" aria-labelledby="coursesLbl"><div class="courses-loading">Загружаю курсы…</div></div></div>
+
+        <div class="field"><label for="message">Комментарий</label>
+          <textarea class="input" id="message" name="message" maxlength="500" placeholder="Удобное время, вопросы, уровень подготовки (необязательно)"></textarea></div>
+
+        <!-- Ловушка для ботов: человек это поле не видит. Если оно заполнено, заявка игнорируется. -->
+        <div class="hp" aria-hidden="true"><label>Не заполняйте это поле<input id="website" name="website" tabindex="-1" autocomplete="off"></label></div>
+
+        <div id="formError" class="apply-error" role="alert" hidden></div>
+        <button class="btn primary block" id="submitBtn" type="submit">Отправить заявку</button>
+        <p class="apply-note">Нажимая кнопку, вы соглашаетесь, что мы свяжемся с вами по указанному номеру.</p>
+      </form>
+
+      <div id="done" class="apply-done" hidden>
+        <div class="apply-check" aria-hidden="true">
+          <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></div>
+        <h2>Заявка принята!</h2>
+        <p id="doneText">Мы свяжемся с вами в ближайшее время.</p>
+        <button class="btn ghost" id="againBtn" type="button">Отправить ещё одну заявку</button>
+      </div>
+    </div>
+  </main>
+</div>
+<script src="/apply.js"></script>
+</body>
+</html>

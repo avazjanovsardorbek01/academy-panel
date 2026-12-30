@@ -52,7 +52,8 @@ const ok = (c, m) => { if (!c) { fails++; console.log('FAIL:', m); } else consol
   page.on('response', r => { if (r.status() >= 500) problems.push('HTTP ' + r.status() + ' ' + r.url()); });
   const toast = async (re, t = 5000) => {
     try { await page.locator('.toast').filter({ hasText: re }).first().waitFor({ state: 'attached', timeout: t }); return true; }
-    catch (e) { console.log('   [журнал страницы]:', JSON.stringify(await page.evaluate(() => window.__log.slice(-8)))); return false; }
+    catch (e) { console.log('   [тосты]:', JSON.stringify(await page.$$eval('.toast', x => x.map(i => i.textContent))));
+      console.log('   [журнал страницы]:', JSON.stringify(await page.evaluate(() => window.__log.slice(-12)))); return false; }
   };
   const settle = () => page.waitForTimeout(250);
   const nav = async h => { await page.evaluate(x => { location.hash = x; }, h); await settle(); };
@@ -184,6 +185,109 @@ const ok = (c, m) => { if (!c) { fails++; console.log('FAIL:', m); } else consol
   const p = SP + 'dl.csv'; await dl.saveAs(p);
   const csv = fs.readFileSync(p);
   ok(csv[0] === 0xEF && csv[1] === 0xBB && /Ученик;Группа/.test(csv.toString()), 'CSV скачан (UTF-8 BOM, ; разделитель)');
+
+  // ---------- заявки: публичная форма (аноним, отдельный браузерный контекст без входа) ----------
+  const anon = await browser.newContext({ viewport: { width: 1360, height: 900 }, locale: 'ru-RU' });
+  await anon.route(u => !u.hostname.includes('localhost'), r => r.abort());
+  const pub = await anon.newPage();
+  const pubProblems = [];
+  pub.on('pageerror', e => pubProblems.push('pageerror: ' + e.message));
+  pub.on('console', m => { if (m.type() === 'error' && !/Failed to load resource|ERR_FAILED|net::/.test(m.text())) pubProblems.push('console: ' + m.text()); });
+  await pub.goto(BASE + '/apply', { waitUntil: 'domcontentloaded' });
+  await pub.waitForSelector('#courses .course');
+  ok(await pub.locator('#courses .course').count() >= 4, 'форма заявки: открытые курсы + «Нужна консультация»');
+  ok(await pub.locator('#courses input:checked').count() === 1, 'по умолчанию выбран пункт «консультация»');
+  ok(/Python для начинающих/.test(await pub.textContent('#courses')) && /Пн · Ср · Пт · 14:00–16:00/.test(await pub.textContent('#courses')), 'в списке курсов видны названия и расписание');
+  await pub.screenshot({ path: SHOTS + '16-apply-desktop.png' });
+  await pub.click('#submitBtn');
+  ok(/Введите имя/.test(await pub.textContent('#formError')), 'пустая форма: понятная ошибка');
+  await pub.fill('#fullName', 'Тест Заявкин'); await pub.fill('#phone', '12');
+  await pub.click('#submitBtn');
+  ok(/корректный номер/.test(await pub.textContent('#formError')), 'плохой телефон: понятная ошибка');
+  await pub.fill('#phone', '+998 90 777 66 55');
+  await pub.locator('#courses .course').nth(2).click();   // порядок по алфавиту: English B1, Frontend-1, Python Start, «консультация»
+  await pub.fill('#message', 'Хочу заниматься по вечерам');
+  await pub.click('#submitBtn');
+  await pub.waitForSelector('#done:not([hidden])');
+  ok(/998 90 777 66 55/.test(await pub.textContent('#doneText')), 'заявка отправлена, показано подтверждение');
+  await pub.click('#againBtn');
+  ok(await pub.locator('#applyForm').isVisible() && (await pub.inputValue('#fullName')) === '', 'после «Отправить ещё одну» форма пустая');
+  await pub.setViewportSize({ width: 390, height: 844 });
+  await pub.waitForTimeout(200);
+  ok((await pub.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 1, 'форма заявки: нет горизонтальной прокрутки на 390px');
+  await pub.screenshot({ path: SHOTS + '17-apply-mobile.png', fullPage: true });
+  ok(pubProblems.length === 0, 'публичная страница: нет ошибок в консоли' + (pubProblems.length ? ' ' + JSON.stringify(pubProblems) : ''));
+  await anon.close();
+  // админ уже залогинен: новая заявка должна подтянуться сама (возврат на вкладку)
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.waitForFunction(() => (document.querySelector('.nav-badge') || {}).textContent === '4', null, { timeout: 5000 });
+
+  // ---------- заявки: работа в панели администратора ----------
+  await nav('#/dashboard');
+  ok(/Новых заявок: 4/.test(await page.textContent('.notice')), 'главная: баннер «Новых заявок: 4» (3 демо + 1 с формы)');
+  ok((await page.textContent('.nav-badge')).trim() === '4', 'в меню «Заявки» горит счётчик 4');
+  await shot('18-dashboard-notice');
+  await page.click('.notice button'); await settle();
+  ok(/#\/applications/.test(page.url()), 'баннер ведёт в «Заявки»');
+  ok(await page.locator('.tabs button.on', { hasText: 'Новые' }).count() === 1, 'открыта вкладка «Новые», раз новые есть');
+  ok(await page.locator('.app-item').count() === 4, 'видно 4 новые заявки');
+  await shot('19-applications');
+  await page.fill('[data-filter="applications.q"]', 'Заявкин'); await settle();
+  ok(await page.locator('.app-item').count() === 1 && /Хочу заниматься по вечерам/.test(await page.textContent('#apps-list')), 'поиск по имени; комментарий заявителя виден');
+  await page.fill('[data-filter="applications.q"]', '777 66');  await settle();
+  ok(await page.locator('.app-item').count() === 1, 'поиск по цифрам телефона');
+  await page.fill('[data-filter="applications.q"]', '');
+  const mine = () => page.locator('.app-item', { hasText: 'Тест Заявкин' });
+  await page.fill('[data-filter="applications.q"]', 'Заявкин'); await settle();
+  await mine().locator('[data-action=app-contacted]').click();
+  ok(await toast(/Отмечено: связались/), 'отмечено «связались»');
+  await page.fill('[data-filter="applications.q"]', ''); await settle();
+  ok(await page.locator('.app-item').count() === 3, 'из вкладки «Новые» заявка ушла (осталось 3)');
+  ok((await page.textContent('.nav-badge')).trim() === '3', 'счётчик в меню уменьшился до 3');
+  await page.click('[data-action=app-tab][data-tab=contacted]'); await settle();
+  ok(await mine().count() === 1 && await page.locator('.app-item').count() === 2, 'вкладка «Связались»: 2 заявки, наша среди них');
+  await mine().locator('[data-action=app-note]').click();
+  await page.fill('form[data-form=appnote] textarea', 'Позвонили, придёт в пятницу');
+  await page.click('form[data-form=appnote] button[type=submit]');
+  ok(await toast(/Заметка сохранена/), 'заметка сохранена');
+  await settle();
+  ok(/придёт в пятницу/.test(await mine().textContent()), 'заметка видна в карточке заявки');
+  await mine().locator('[data-action=app-enroll]').click();
+  ok(await page.locator('form[data-form=enroll] select[name=group_id]').inputValue() !== '', 'в окне «Записать» уже выбрана группа, которую просил заявитель');
+  await shot('20-enroll-modal');
+  await page.click('form[data-form=enroll] button[type=submit]');
+  ok(await toast(/Ученик создан и записан/), 'заявка превращена в ученика и записана в группу');
+  await page.click('[data-action=app-tab][data-tab=enrolled]'); await settle();
+  ok(await mine().count() === 1 && /Записан/.test(await mine().textContent()), 'вкладка «Записаны»: заявка со статусом «Записан»');
+  await mine().locator('button', { hasText: 'Открыть ученика' }).click(); await settle();
+  ok(/Тест Заявкин/.test(await page.textContent('.profile')) && /Из заявки: Хочу заниматься/.test(await page.textContent('#app')), 'карточка ученика создана, комментарий заявки попал в заметку');
+  ok(/Python Start/.test(await page.textContent('.content')), 'ученик состоит в выбранной группе');
+  await nav('#/applications');
+  await page.click('[data-action=app-tab][data-tab=new]'); await settle();
+  const first = page.locator('.app-item').first();
+  const firstName = (await first.locator('.person b').textContent()).trim();
+  await first.locator('[data-action=app-reject]').click();
+  await page.click('#confirm-root [data-c=yes]');
+  ok(await toast(/Заявка отклонена/), 'заявка отклонена (с подтверждением)');
+  await page.click('[data-action=app-tab][data-tab=rejected]'); await settle();
+  const rej = page.locator('.app-item', { hasText: firstName });
+  ok(await rej.count() === 1, 'отклонённая заявка видна на вкладке «Отказ»');
+  await rej.locator('[data-action=app-reopen]').click();
+  ok(await toast(/возвращена в новые/), 'заявку можно вернуть в новые');
+  await page.click('[data-action=app-tab][data-tab=all]'); await settle();
+  const total = await page.locator('.app-item').count();
+  await page.locator('.app-item', { hasText: firstName }).locator('[data-action=app-del]').click();
+  await page.click('#confirm-root [data-c=yes]');
+  ok(await toast(/Заявка удалена/), 'заявка удалена (с подтверждением)');
+  ok(await page.locator('.app-item').count() === total - 1, 'в списке стало на одну заявку меньше');
+  await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE });
+  await page.click('[data-action=app-copy]');
+  ok(await toast(/Ссылка скопирована/), 'ссылка на форму скопирована');
+  ok((await page.evaluate(() => navigator.clipboard.readText())) === BASE + '/apply', 'в буфере именно ссылка на публичную форму');
+  await page.setViewportSize({ width: 390, height: 844 }); await settle();
+  ok((await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 1, '«Заявки» на телефоне: нет горизонтальной прокрутки');
+  await shot('21-applications-mobile');
+  await page.setViewportSize({ width: 1360, height: 900 }); await settle();
 
   // ---------- настройки / пароль / выход ----------
   await nav('#/settings');

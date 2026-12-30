@@ -38,7 +38,7 @@ test.before(async () => {
   await db.init();
   await db.run('INSERT INTO admins (id, login, password_hash, role, token_version, created_at) VALUES (?,?,?,?,0,?)',
     crypto.randomUUID(), 'admin', bcrypt.hashSync('secret1', 10), 'admin', Date.now());
-  const app = createApp(db, { jwtSecret: await getSecret(db, {}), loginLimit: 1000 });
+  const app = createApp(db, { jwtSecret: await getSecret(db, {}), loginLimit: 1000, applyLimit: 1000 });
   server = await listen(app);
   base = 'http://127.0.0.1:' + server.address().port;
 });
@@ -224,6 +224,140 @@ test('первый администратор: создаётся один ра�
     assert.equal((await d.one('SELECT COUNT(*) AS n FROM admins')).n, 1);
     await assert.rejects(() => ensureAdmin({ remote: true, one: async () => ({ n: 0 }) }, {}), /ADMIN_PASSWORD/);
   } finally { d.close(); fs.rmSync(t.dir, { recursive: true, force: true }); }
+});
+
+/* ---------------- заявки на обучение ---------------- */
+let openG, openG2, closedG;
+const applyBody = (o = {}) => ({ full_name: 'Азиза Каримова', phone: '+998 90 311 22 33', group_id: openG, message: 'Хочу учиться', ...o });
+const publicPost = body => call('POST', '/api/public/applications', body, { auth: false });
+const apps = async () => (await boot()).applications;
+
+test('заявки: список курсов открыт без входа и содержит только открытые группы и только витринные поля', async () => {
+  const mk = async (name, extra = {}) => (await call('POST', '/api/groups', { name, course: name + ' курс', teacher: 'Т', days: [1, 3], time_start: '10:00', time_end: '12:00', price: 100000, start_date: '2026-01-01', ...extra })).data.id;
+  openG = await mk('Apply-Open'); openG2 = await mk('Apply-Open-2'); closedG = await mk('Apply-Closed');
+  assert.equal((await call('PATCH', '/api/groups/' + closedG + '/status', { status: 'closed' })).status, 200);
+  const r = await call('GET', '/api/public/courses', null, { auth: false });
+  assert.equal(r.status, 200);
+  const names = r.data.courses.map(c => c.name);
+  assert.ok(names.includes('Apply-Open') && !names.includes('Apply-Closed'), 'закрытая группа не показывается');
+  assert.deepEqual(Object.keys(r.data.courses[0]).sort(), ['course', 'days', 'id', 'name', 'price', 'start_date', 'teacher', 'time_end', 'time_start']);
+  assert.deepEqual(Object.keys(r.data).sort(), ['academy', 'courses'], 'учеников и оплат в ответе нет');
+  assert.equal(r.data.academy, 'Академия', 'название по умолчанию');
+});
+
+test('заявки: приём — проверка полей, ловушка для ботов, защита от дублей', async () => {
+  assert.equal((await publicPost(applyBody({ full_name: 'ab' }))).status, 400);
+  assert.equal((await publicPost(applyBody({ phone: '12' }))).status, 400);
+  assert.equal((await publicPost(applyBody({ group_id: 'nope' }))).status, 400, 'несуществующий курс');
+  assert.equal((await publicPost(applyBody({ group_id: closedG }))).status, 400, 'закрытый курс');
+  assert.equal((await publicPost(applyBody({ message: 'x'.repeat(501) }))).status, 400);
+  assert.equal((await publicPost(applyBody({ full_name: 123 }))).status, 400);
+  assert.equal((await apps()).length, 0, 'ошибочные заявки не сохраняются');
+
+  const ok = await publicPost(applyBody());
+  assert.equal(ok.status, 201);
+  let list = await apps();
+  assert.equal(list.length, 1);
+  assert.equal(list[0].status, 'new');
+  assert.equal(list[0].group_id, openG);
+  assert.equal(list[0].course_title, 'Apply-Open курс');
+  assert.equal(list[0].full_name, 'Азиза Каримова');
+
+  assert.equal((await publicPost(applyBody({ website: 'http://spam.example' }))).status, 201, 'бот получает «успех»…');
+  assert.equal((await apps()).length, 1, '…но ничего не сохраняется');
+  assert.equal((await publicPost(applyBody({ phone: '998903112233' }))).status, 201);
+  assert.equal((await apps()).length, 1, 'тот же телефон и курс: дубль не создаётся');
+  assert.equal((await publicPost(applyBody({ group_id: openG2 }))).status, 201);
+  assert.equal((await apps()).length, 2, 'другой курс: новая заявка');
+  assert.equal((await publicPost(applyBody({ phone: '+998 91 000 00 01', full_name: 'Без Курса', group_id: undefined, message: '' }))).status, 201);
+  list = await apps();
+  assert.equal(list.length, 3);
+  assert.equal(list.find(a => a.full_name === 'Без Курса').course_title, '', 'заявка без выбранного курса допустима');
+});
+
+test('заявки: управление доступно только администратору; статус и заметка', async () => {
+  const id = (await apps()).find(a => a.group_id === openG).id;
+  for (const [m, u, b] of [['PATCH', '/api/applications/' + id, { status: 'contacted' }], ['POST', '/api/applications/' + id + '/enroll', { group_id: openG }], ['DELETE', '/api/applications/' + id]]) {
+    assert.equal((await call(m, u, b || {}, { auth: false })).status, 401, `${m} ${u} без входа`);
+  }
+  assert.equal((await call('PATCH', '/api/applications/' + id, { status: 'bogus' })).status, 400);
+  assert.equal((await call('PATCH', '/api/applications/' + id, { status: 'enrolled' })).status, 400, 'в «записан» — только через «Записать»');
+  assert.equal((await call('PATCH', '/api/applications/' + id, { status: 'contacted', note: 'Позвонили' })).status, 200);
+  const a = (await apps()).find(x => x.id === id);
+  assert.equal(a.status, 'contacted'); assert.equal(a.note, 'Позвонили');
+  assert.equal((await call('PATCH', '/api/applications/nope', { note: 'x' })).status, 404);
+  assert.equal((await publicPost(applyBody())).status, 201);
+  assert.equal((await apps()).length, 3, 'заявка «связались» тоже считается открытой: дубль не создаётся');
+});
+
+test('заявки: «Записать» создаёт ученика и зачисляет в группу одной операцией', async () => {
+  const id = (await apps()).find(a => a.group_id === openG).id;
+  const before = (await boot()).students.length;
+  assert.equal((await call('POST', '/api/applications/' + id + '/enroll', { group_id: closedG })).status, 400, 'в закрытую группу нельзя');
+  assert.equal((await call('POST', '/api/applications/' + id + '/enroll', { group_id: 'nope' })).status, 404);
+  assert.equal((await boot()).students.length, before, 'после отказов ничего не создано');
+  const r = await call('POST', '/api/applications/' + id + '/enroll', { group_id: openG });
+  assert.equal(r.status, 201); assert.equal(r.data.created, true);
+  const d = await boot();
+  const s = d.students.find(x => x.id === r.data.student_id);
+  assert.equal(s.full_name, 'Азиза Каримова'); assert.equal(s.status, 'active'); assert.match(s.note, /^Из заявки: /);
+  assert.ok(d.enrollments.some(e => e.student_id === s.id && e.group_id === openG && !e.left_at), 'ученик зачислен');
+  const a = d.applications.find(x => x.id === id);
+  assert.equal(a.status, 'enrolled'); assert.equal(a.student_id, s.id); assert.equal(a.group_id, openG);
+  assert.equal((await call('POST', '/api/applications/' + id + '/enroll', { group_id: openG })).status, 409, 'повторно нельзя');
+  assert.equal((await call('PATCH', '/api/applications/' + id, { status: 'new' })).status, 400, 'оформленную заявку нельзя «разоформить»');
+  assert.equal((await call('PATCH', '/api/applications/' + id, { note: 'Договор подписан' })).status, 200, 'заметку менять можно');
+});
+
+test('заявки: «Записать» использует уже существующего ученика, а не создаёт двойника', async () => {
+  const stu = (await call('POST', '/api/students', { full_name: 'Давр Усманов', phone: '+998 90 500 00 05' })).data.id;
+  await publicPost(applyBody({ full_name: 'давр усманов', phone: '998905000005', group_id: openG2, message: '' }));
+  const id = (await apps()).find(a => a.full_name === 'давр усманов').id;
+  const n = (await boot()).students.length;
+  const r = await call('POST', '/api/applications/' + id + '/enroll', { group_id: openG2 });
+  assert.equal(r.status, 201); assert.equal(r.data.created, false); assert.equal(r.data.student_id, stu);
+  assert.equal((await boot()).students.length, n, 'новых учеников не появилось');
+
+  await publicPost(applyBody({ full_name: 'Архивный Ученик', phone: '+998 90 500 00 06', group_id: openG, message: '' }));
+  const stu2 = (await call('POST', '/api/students', { full_name: 'Архивный Ученик', phone: '+998 90 500 00 06' })).data.id;
+  await call('PATCH', '/api/students/' + stu2 + '/status', { status: 'archived' });
+  const id2 = (await apps()).find(a => a.full_name === 'Архивный Ученик').id;
+  assert.equal((await call('POST', '/api/applications/' + id2 + '/enroll', { group_id: openG })).status, 409, 'архивный ученик: понятный отказ');
+  assert.notEqual((await apps()).find(a => a.id === id2).status, 'enrolled', 'заявка осталась необработанной');
+});
+
+test('заявки: удаление не трогает ученика', async () => {
+  const done = (await apps()).find(a => a.status === 'enrolled' && a.student_id);
+  assert.equal((await call('DELETE', '/api/applications/' + done.id)).status, 200);
+  assert.equal((await call('DELETE', '/api/applications/' + done.id)).status, 404);
+  assert.ok((await boot()).students.some(s => s.id === done.student_id), 'ученик остался');
+});
+
+test('заявки: ограничение частоты по адресу и общий предохранитель по базе', async () => {
+  const secret = await getSecret(db, {});
+  const sub = async (cfg, fn) => { const s = await listen(createApp(db, { jwtSecret: secret, loginLimit: 1000, ...cfg })); try { await fn('http://127.0.0.1:' + s.address().port); } finally { s.close(); } };
+  const post = (b, i) => fetch(b + '/api/public/applications', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(applyBody({ full_name: 'Лимит Тестов', phone: '+998 77 000 00 0' + i, group_id: undefined })) });
+  await sub({ applyLimit: 3 }, async b => {
+    for (let i = 0; i < 3; i++) assert.equal((await post(b, i)).status, 201);
+    const r = await post(b, 3); assert.equal(r.status, 429);
+    assert.match((await r.json()).error, /Слишком много/);
+  });
+  const total = (await apps()).length;
+  await sub({ applyLimit: 1000, applyHourlyCap: total + 2 }, async b => {
+    assert.equal((await post(b, 4)).status, 201);
+    assert.equal((await post(b, 5)).status, 201);
+    const r = await post(b, 6); assert.equal(r.status, 429);
+    assert.match((await r.json()).error, /перегружен/);
+  });
+});
+
+test('публичная страница /apply отдаётся без входа', async () => {
+  for (const u of ['/apply', '/apply.html']) {
+    const r = await fetch(base + u);
+    assert.equal(r.status, 200, u);
+    assert.match(r.headers.get('content-type'), /html/);
+    assert.match(await r.text(), /id="applyForm"/);
+  }
 });
 
 test('выход, прочее: logout, 404 API, битый JSON, заголовки безопасности', async () => {
